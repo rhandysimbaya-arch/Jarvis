@@ -23,6 +23,15 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: Fetch Vosk wake-word model (bundled into the APK)
+        run: |
+          curl -L --retry 5 --retry-delay 5 --fail -o vosk.zip https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
+          unzip -q vosk.zip
+          rm -rf app/src/main/assets/model-en-us
+          mv vosk-model-small-en-us-0.15 app/src/main/assets/model-en-us
+          date +%s > app/src/main/assets/model-en-us/uuid
+          du -sh app/src/main/assets/model-en-us
+
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon --stacktrace
 
@@ -36,5 +45,5 @@ jobs:
         with:
           tag_name: latest
           name: Jarvis latest build
-          body: Latest debug APK built from main. Download app-debug.apk and install.
+          body: Latest debug APK built from main. Download app-debug.apk and install it over the old one (no uninstall needed).
           files: app/build/outputs/apk/debug/app-debug.apk

@@ -3,6 +3,9 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Every CI build gets a higher versionCode, so each APK installs over the previous one.
+val runNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+
 android {
     namespace = "com.rhandy.jarvis"
     compileSdk = 34
@@ -11,11 +14,14 @@ android {
         applicationId = "com.rhandy.jarvis"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = maxOf(runNumber, 3)
+        versionName = "1.$runNumber"
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
 
-    // Fixed debug key so every CI build is signed the same and installs as an update.
+    // Fixed key so every CI build is signed the same and installs as an update (no uninstall needed).
     signingConfigs {
         getByName("debug") {
             storeFile = file("debug.keystore")
@@ -32,6 +38,12 @@ android {
         }
     }
 
+    packaging {
+        jniLibs {
+            pickFirsts += "**/libc++_shared.so"
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -39,4 +51,13 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+}
+
+dependencies {
+    // Offline keyword spotting for the wake word ("jarvis") - no beeps, no internet
+    implementation("net.java.dev.jna:jna:5.13.0@aar")
+    implementation("com.alphacephei:vosk-android:0.3.47")
+    // Offline Gemma 4 on-device runtime
+    implementation("com.google.ai.edge.litertlm:litertlm-android:latest.release")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 }

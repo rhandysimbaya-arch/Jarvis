@@ -66,18 +66,37 @@
     <option value="claude">Claude (Anthropic) – best quality, paid</option>
     <option value="gemini">Gemini (Google) – free tier</option>
     <option value="groq">Groq – free tier, very fast</option>
+    <option value="local" id="optLocal">Offline Gemma (on this phone) – no internet</option>
   </select>
   <label id="keyLbl">API key (stored only in this browser, per provider)</label>
   <input id="key" type="password" placeholder="API key">
-  <label>Model</label>
+  <label id="modelLbl">Model</label>
   <input id="model">
   <div id="provNote" style="font-size:11px;opacity:.7;margin-top:6px"></div>
   <label>Your name (how Jarvis addresses you)</label>
   <input id="uname" placeholder="Sir / Ma'am / name">
-  <label>Voice</label>
-  <select id="voice"><option value="">System default</option></select>
-  <button type="button" id="tv" style="margin-top:6px;background:#555;color:#fff">Test voice</button>
-  <div id="vnote" style="font-size:11px;opacity:.7;margin-top:4px"></div>
+  <div id="webVoice">
+    <label>Voice</label>
+    <select id="voice"><option value="">System default</option></select>
+    <button type="button" id="tv" style="margin-top:6px;background:#555;color:#fff">Test voice</button>
+    <div id="vnote" style="font-size:11px;opacity:.7;margin-top:4px"></div>
+  </div>
+  <div id="nativeBox" style="display:none">
+    <label>Voice (★ = British male, closest to Jarvis)</label>
+    <select id="nvoice"></select>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+      <button type="button" id="nvTest" style="background:#555;color:#fff">Test voice</button>
+      <button type="button" id="nvInstall" style="background:#555;color:#fff">Download voice pack</button>
+      <button type="button" id="nvSettings" style="background:#555;color:#fff">TTS settings</button>
+    </div>
+    <div id="nvNote" style="font-size:11px;opacity:.7;margin-top:4px"></div>
+    <label>Offline AI: Gemma 4 E2B (about 2.6 GB, works without internet)</label>
+    <div id="mdlStatus" style="font-size:12px;margin-bottom:6px">Checking…</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">
+      <button type="button" id="mdlBtn">Download</button>
+      <button type="button" id="mdlDel" style="background:#555;color:#fff">Delete model</button>
+    </div>
+  </div>
   <label>Work knowledge notes (ERC issuances, deadlines, procedures — Jarvis uses these in WORK mode)</label>
   <textarea id="notes" placeholder="Paste ERC resolutions summaries, SOCOTECO-I procedures, deadlines…"></textarea>
   <div class="row"><button id="clr" style="background:#555;color:#fff">Clear chat</button><button id="save">Save</button></div>
@@ -207,6 +226,8 @@ window.__nState=s=>{
   else if(s==='thinking')setState('thinking','PROCESSING');
   else if(s==='speaking')setState('speaking','SPEAKING');
   else if(s==='idle')setState('idle','STANDBY');
+  else if(s==='wake_loading')setState('thinking','LOADING WAKE ENGINE…');
+  else if(s.indexOf('info:')===0)add('s',s.slice(5));
   else if(s==='perm_ok')add('s','Microphone enabled. Tap the mic or WAKE.');
   else if(s.indexOf('error:')===0){add('s','⚠ '+s.slice(6));wake=false;updWake()}};
 
@@ -254,10 +275,11 @@ function sysPrompt(){
 const PROV={
   claude:{model:'claude-sonnet-5-5',note:'Get a key at the Claude Console (platform.claude.com). Billed separately from your Claude plan.'},
   gemini:{model:'gemini-3.8-flash',url:'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',note:'Free key at aistudio.google.com/apikey. Free-tier prompts may be used to improve Google products: avoid confidential work data.'},
-  groq:{model:'llama-3.3-70b-versatile',url:'https://api.groq.com/openai/v1/chat/completions',note:'Free key at console.groq.com/keys. Fast; limits are per minute and per day.'}
+  groq:{model:'llama-3.3-70b-versatile',url:'https://api.groq.com/openai/v1/chat/completions',note:'Free key at console.groq.com/keys. Fast; limits are per minute and per day.'},
+  local:{model:'gemma-4-E2B',note:'Runs on this phone with no internet and no key. Download the model below first (about 2.6 GB, use Wi-Fi). Smaller than cloud models: fine for chat and simple questions, less reliable for compliance answers. Cannot use tools like timers or weather.'}
 };
 const prov=()=>S.get('prov','claude');
-const pkey=p=>S.get('key_'+p,p==='claude'?S.get('key',''):'');
+const pkey=p=>p==='local'?'offline':S.get('key_'+p,p==='claude'?S.get('key',''):'');
 const pmodel=p=>{const m=S.get('model_'+p,PROV[p].model);return (p==='gemini'&&/^gemini-2\.5-flash$/.test(m))?PROV.gemini.model:m};
 // internal history is Anthropic-format; convert for OpenAI-compatible providers
 function toOpenAI(msgs){
@@ -273,9 +295,24 @@ function toOpenAI(msgs){
     }}
   return out;
 }
+let localSeq=0;const localWait={};
+window.__nLocal=(id,text,err)=>{const w=localWait[id];if(!w)return;delete localWait[id];err?w.rej(new Error(err)):w.res(text)};
+function localAsk(){
+  const turns=hist.slice(-8).map(m=>{
+    const t=typeof m.content==='string'?m.content:(m.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('');
+    return t?((m.role==='user'?'User: ':'Jarvis: ')+t):''}).filter(Boolean);
+  const prompt=sysPrompt().slice(0,3000)+'\nYou are running offline on a phone, without tools or internet. If you cannot do something, say so briefly.\n\n'+turns.join('\n')+'\nJarvis:';
+  return new Promise((res,rej)=>{const id=++localSeq;localWait[id]={res,rej};JarvisNative.localChat(id,prompt)});
+}
 async function callOne(p){
   const key=pkey(p);
   if(!key)throw new Error('No '+p+' API key set. Open ⚙ settings.');
+  if(p==='local'){
+    if(!NAT)throw new Error('The offline model only works in the Android app.');
+    if(!JarvisNative.localReady())throw new Error('The offline model is not downloaded yet. Open ⚙ and tap Download.');
+    const text=await localAsk();
+    return {content:[{type:'text',text:(text||'').trim()||'I have nothing to add, sir.'}],tool:false};
+  }
   if(p==='claude'){
     const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
       body:JSON.stringify({model:pmodel(p),max_tokens:1024,system:sysPrompt(),tools:TOOLS,messages:hist.slice(-30)})});
@@ -293,7 +330,7 @@ async function callOne(p){
     blocks.push({type:'tool_use',id:c.id||('call_'+Math.random().toString(36).slice(2,10)),name:c.function.name,input:inp})}
   return {content:blocks,tool:blocks.some(b=>b.type==='tool_use')};
 }
-const busyErr=e=>/high demand|overload|unavailable|try again|rate.?limit|quota|429|503|529|too many/i.test((e&&e.message)||'');
+const busyErr=e=>/high demand|overload|unavailable|try again|rate.?limit|quota|429|503|529|too many|failed to fetch|network|load failed/i.test((e&&e.message)||'');
 async function callModel(){
   const p=prov();
   try{return await callOne(p)}catch(e){
@@ -302,11 +339,13 @@ async function callModel(){
     try{return await callOne(p)}catch(e2){
       if(!busyErr(e2))throw e2;
       // fall back to another configured brain (never Gemini in WORK mode: free tier may train on prompts)
-      for(const q of ['groq','gemini','claude']){
-        if(q===p||!pkey(q)||(q==='gemini'&&mode==='work'))continue;
-        try{const r=await callOne(q);add('s','⚡ '+p+' busy, answered by '+q);return r}catch(e3){}
+      for(const q of ['groq','gemini','claude','local']){
+        if(q===p)continue;
+        if(q==='local'){if(!(NAT&&JarvisNative.localReady()))continue}
+        else if(!pkey(q)||(q==='gemini'&&mode==='work'))continue;
+        try{const r=await callOne(q);add('s','⚡ '+p+' unavailable, answered by '+(q==='local'?'offline Gemma':q));return r}catch(e3){}
       }
-      throw new Error(p+' is busy right now and no backup brain is set. Add a Groq key in ⚙ as a backup, or try again in a minute.');
+      throw new Error(p+' is unavailable right now and no backup brain is set. Add a Groq key or download the offline model in ⚙, or try again in a minute.');
     }
   }
 }
@@ -347,11 +386,48 @@ function applyMode(){document.body.classList.toggle('work',mode==='work');$('mod
 $('modeBtn').onclick=()=>{mode=mode==='work'?'general':'work';S.set('mode',mode);applyMode();add('s','Mode: '+mode.toUpperCase());
   if(mode==='work'&&prov()==='gemini')add('s','Note: Gemini free tier may use prompts to improve Google products. Avoid confidential data, or switch brain to Claude.')};
 let curProv='claude';
-function loadProvFields(p){curProv=p;$('key').value=pkey(p);$('model').value=pmodel(p);$('provNote').textContent=PROV[p].note}
-function stashProvFields(){S.set('key_'+curProv,$('key').value.trim());S.set('model_'+curProv,$('model').value.trim()||PROV[curProv].model)}
+function loadProvFields(p){curProv=p;$('key').value=p==='local'?'':pkey(p);$('model').value=pmodel(p);$('provNote').textContent=PROV[p].note;
+  const hide=p==='local';['key','keyLbl','model','modelLbl'].forEach(i=>{$(i).style.display=hide?'none':''})}
+function stashProvFields(){if(curProv==='local')return;S.set('key_'+curProv,$('key').value.trim());S.set('model_'+curProv,$('model').value.trim()||PROV[curProv].model)}
 $('prov').onchange=()=>{stashProvFields();loadProvFields($('prov').value)};
 $('tv').onclick=()=>{S.set('voice',$('voice').value);speak('Systems online. Voice test successful.')};
-$('setBtn').onclick=()=>{loadVoices();
+/* ----- Android-only settings: voice picker + offline model ----- */
+function loadNVoices(tries){
+  try{
+    const j=JSON.parse(JarvisNative.getVoices());const sel=$('nvoice');sel.innerHTML='';
+    j.voices.forEach(v=>{const o=document.createElement('option');o.value=v.name;o.textContent=v.label;sel.appendChild(o)});
+    if(j.selected)sel.value=j.selected;
+    const hasStar=j.voices.some(v=>/★/.test(v.label));
+    $('nvNote').textContent=(j.voices.length?(j.voices.length+' English voices. '):'No voices found yet. ')+'Engine: '+j.engine+'. '+
+      (hasStar?'A British male voice is selected.':'No British male voice yet: tap "Download voice pack", choose English (UK), then reopen this screen.');
+    if(!j.voices.length&&tries<5)setTimeout(()=>loadNVoices(tries+1),800);
+  }catch(e){$('nvNote').textContent='Voice list unavailable.'}
+}
+function refreshModel(){
+  if(!NAT)return;
+  try{
+    const s=JSON.parse(JarvisNative.modelStatus());const st=$('mdlStatus'),b=$('mdlBtn');
+    b.dataset.mode='dl';
+    if(s.installed){st.textContent='Installed ✔ Gemma 4 E2B. Choose "Offline Gemma" as the brain, or leave it as the automatic backup when the internet or cloud brains fail.';b.textContent='Installed';b.disabled=true}
+    else if(s.downloading){st.textContent='Downloading… '+s.pct+'%';b.textContent='Pause';b.disabled=false;b.dataset.mode='pause'}
+    else{st.textContent=s.partialMb?('Partly downloaded ('+s.partialMb+' MB). Tap Resume.'):'Not downloaded. Use Wi-Fi: about 2.6 GB.';b.textContent=s.partialMb?'Resume':'Download';b.disabled=false}
+  }catch(e){$('mdlStatus').textContent='Model status unavailable.'}
+}
+window.__nDl=(p,msg)=>{if(p>=0&&msg)$('mdlStatus').textContent=msg;else refreshModel()};
+if(NAT){
+  $('webVoice').style.display='none';$('nativeBox').style.display='block';
+  $('nvoice').onchange=()=>JarvisNative.setVoice($('nvoice').value);
+  $('nvTest').onclick=()=>{JarvisNative.setVoice($('nvoice').value);setTimeout(()=>speak('Good evening. All systems are online.'),200)};
+  $('nvInstall').onclick=()=>JarvisNative.installVoiceData();
+  $('nvSettings').onclick=()=>JarvisNative.openTtsSettings();
+  $('mdlBtn').onclick=()=>{if($('mdlBtn').dataset.mode==='pause')JarvisNative.cancelDownload();else JarvisNative.downloadModel();setTimeout(refreshModel,400)};
+  let delArmed=false;
+  $('mdlDel').onclick=()=>{if(!delArmed){delArmed=true;$('mdlDel').textContent='Tap again to delete';setTimeout(()=>{delArmed=false;$('mdlDel').textContent='Delete model'},3000);return}
+    delArmed=false;$('mdlDel').textContent='Delete model';JarvisNative.deleteModel();refreshModel()};
+}else{
+  const o=$('optLocal');if(o)o.remove();
+}
+$('setBtn').onclick=()=>{loadVoices();if(NAT){loadNVoices(0);refreshModel()}
   $('vnote').textContent=!('speechSynthesis' in window)?'This browser has no speech output. Open the file in Chrome or Edge.':(voices.length?voices.length+' voices found.':'No voices listed. "System default" still works; if silent, install/enable Google Text-to-Speech in Android settings.');
   $('prov').value=prov();loadProvFields(prov());$('uname').value=S.get('uname','');$('notes').value=S.get('notes','');$('dlg').showModal()};
 $('save').onclick=()=>{stashProvFields();S.set('prov',$('prov').value);S.set('uname',$('uname').value.trim());S.set('notes',$('notes').value);S.set('voice',$('voice').value);$('dlg').close()};

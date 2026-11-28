@@ -10,6 +10,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
+import android.speech.tts.TextToSpeech
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -51,6 +53,10 @@ class MainActivity : Activity() {
         Bus.onHeard = { t -> js("window.__nHeard && window.__nHeard(" + JSONObject.quote(t) + ")") }
         Bus.onSpoken = { js("window.__nSpoken && window.__nSpoken()") }
         Bus.onState = { s -> js("window.__nState && window.__nState(" + JSONObject.quote(s) + ")") }
+        Bus.onDl = { p, msg -> js("window.__nDl && window.__nDl(" + p + "," + JSONObject.quote(msg) + ")") }
+        Bus.onLocal = { id, text, err ->
+            js("window.__nLocal && window.__nLocal(" + id + "," + JSONObject.quote(text) + "," + JSONObject.quote(err) + ")")
+        }
 
         askPermissions()
         web.loadUrl("file:///android_asset/jarvis.html")
@@ -83,7 +89,10 @@ class MainActivity : Activity() {
         Bus.onHeard = null
         Bus.onSpoken = null
         Bus.onState = null
+        Bus.onDl = null
+        Bus.onLocal = null
         Voice.shutdown()
+        LocalModel.shutdown()
         if (::web.isInitialized) web.destroy()
         super.onDestroy()
     }
@@ -121,6 +130,67 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun resume() {
             Voice.resume()
+        }
+
+        // ----- voice settings -----
+        @JavascriptInterface
+        fun getVoices(): String = Voice.voicesJson()
+
+        @JavascriptInterface
+        fun setVoice(name: String) {
+            Voice.setVoiceName(name)
+        }
+
+        @JavascriptInterface
+        fun installVoiceData() {
+            main.post {
+                try {
+                    startActivity(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (e: Exception) {
+                    openTtsSettings()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun openTtsSettings() {
+            main.post {
+                try {
+                    startActivity(Intent("com.android.settings.TTS_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (e: Exception) {
+                    try {
+                        startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (e2: Exception) {
+                    }
+                }
+            }
+        }
+
+        // ----- offline Gemma -----
+        @JavascriptInterface
+        fun modelStatus(): String = LocalModel.statusJson(this@MainActivity)
+
+        @JavascriptInterface
+        fun localReady(): Boolean = LocalModel.installed(this@MainActivity)
+
+        @JavascriptInterface
+        fun downloadModel() {
+            LocalModel.download(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun cancelDownload() {
+            LocalModel.cancelDownload()
+        }
+
+        @JavascriptInterface
+        fun deleteModel() {
+            LocalModel.delete(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun localChat(id: Int, prompt: String) {
+            LocalModel.chat(this@MainActivity, id, prompt)
         }
 
         @JavascriptInterface
